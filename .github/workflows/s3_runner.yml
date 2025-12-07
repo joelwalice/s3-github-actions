@@ -1,0 +1,70 @@
+name: Conditional S3 Bucket Provisioning & File Upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      bucketName:
+        description: "Enter S3 bucket name"
+        required: true
+      environment:
+        description: "Environment"
+        required: true
+        type: choice
+        options:
+          - dev
+          - stage
+          - prod
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
+
+    - name: Create bucket if not exists
+      run: |
+        BUCKET="${{ github.event.inputs.bucketName }}"
+        ENV="${{ github.event.inputs.environment }}"
+        REGION="us-east-1"
+
+        echo "Bucket: $BUCKET"
+        echo "Environment: $ENV"
+        if aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
+          echo "Bucket exists. Skipping creation."
+        else
+          echo "Bucket does NOT exist. Creating it..."
+
+          if [[ "$REGION" == "us-east-1" ]]; then
+            aws s3api create-bucket --bucket "$BUCKET"
+          fi
+
+          echo "Bucket created."
+
+          if [[ "$ENV" == "prod" ]]; then
+            echo "Enabling versioning for prod..."
+            aws s3api put-bucket-versioning \
+              --bucket "$BUCKET" \
+              --versioning-configuration Status=Enabled
+            echo "Versioning Enabled."
+          else
+            echo "Non-prod environment. Versioning disabled."
+          fi
+        fi
+
+    - name: Upload files to S3
+      run: |
+        BUCKET="${{ github.event.inputs.bucketName }}"
+
+        echo "Uploading contents of repository to S3..."
+        aws s3 cp . "s3://$BUCKET/" --recursive
+
+        echo "Upload complete."
